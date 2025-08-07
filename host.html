@@ -1,0 +1,112 @@
+<!-- host.html -->
+<!DOCTYPE html>
+<html>
+<body>
+  <h2>Host</h2>
+  <video id="localVideo" autoplay playsinline muted></video>
+  <button id="startBtn" disabled>Connect</button>
+  <script>
+    const pc = new RTCPeerConnection({
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' }
+      ]
+    });
+
+    // const ws = new WebSocket("ws://localhost:8080/?role=host");
+    const ws = new WebSocket("wss://dev-wss.vibe-beta.com/ws?role=host");
+
+    // Capture local webcam
+    navigator.mediaDevices.getUserMedia({ video: true, audio: false }).then((stream) => {
+      document.getElementById("localVideo").srcObject = stream;
+      stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+    });
+
+    // Buffer ICE candidates until remote description is set
+    let remoteDescSet = false;
+
+    const pendingCandidates = [];
+    ws.onopen = () => {
+      console.log("WebSocket connected (host)");
+      document.getElementById("startBtn").disabled = false;
+    };
+
+    ws.onmessage = async (event) => {
+      let data;
+      if (typeof event.data === "string") {
+        data = event.data;
+      } else if (event.data instanceof Blob) {
+        data = await event.data.text();  // read Blob as text
+      } else {
+        console.error("Unknown message type:", event.data);
+        return;
+      }
+      const msg = JSON.parse(data);
+      // Now handle msg normally
+          if (msg.type === "answer") {
+            console.log('got answer')
+            await pc.setRemoteDescription(new RTCSessionDescription(msg));
+            remoteDescSet = true;
+            // pendingCandidates.forEach(c => pc.addIceCandidate(c));
+            // Apply any queued ICE candidates now
+            while (pendingCandidates.length > 0) {
+              const candidate = pendingCandidates.shift();
+              try {
+                await pc.addIceCandidate(candidate);
+                console.log("✅ Flushed pending candidate", candidate);
+              } catch (err) {
+                console.error("❌ Failed to add pending candidate:", err);
+              }
+            }
+          } else if (msg.candidate) {
+              console.log('Remote ICE candidate received:', msg.candidate);
+              const candidate = new RTCIceCandidate(msg);
+              if (remoteDescSet) {
+                  await pc.addIceCandidate(candidate);
+                } else {
+                  pendingCandidates.push(candidate);
+                }
+            } else {
+              // handle offer/answer SDP
+                console.log('got else')
+            }
+    };
+
+
+    pc.onicecandidate = (event) => {
+      if (event.candidate) {
+        console.log('Local ICE candidate:', event.candidate);
+        ws.send(JSON.stringify(event.candidate));
+      } else {
+        console.log('All local ICE candidates have been sent');
+      }
+    };
+
+    pc.onconnectionstatechange = () => {
+      console.log('Connection state:', pc.connectionState);
+    };
+    pc.onsignalingstatechange = () => {
+      console.log('Signaling state:', pc.signalingState);
+    };
+
+        document.getElementById("startBtn").onclick = async () => {
+      if (ws.readyState !== WebSocket.OPEN) {
+        console.error("WebSocket not ready");
+        return;
+      }
+
+        // Add this before creating the offer
+        const dc = pc.createDataChannel("dummy");
+
+      console.log("📡 Sending offer...");
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      ws.send(JSON.stringify(offer));
+
+      console.log("Offer SDP:", offer.sdp);
+      console.log("Answer SDP:", pc.localDescription.sdp);
+
+    };
+
+  </script>
+</body>
+</html>

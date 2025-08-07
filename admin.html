@@ -1,0 +1,43 @@
+<!-- admin.html -->
+<video id="remoteVideo" autoplay playsinline></video>
+<script>
+let pc = new RTCPeerConnection();
+
+// mock
+let ws = new WebSocket("ws://localhost:8080/?role=admin");
+
+// dev
+// let ws = new WebSocket("wss://dev-wss.vibe-beta.com/ws?role=admin");
+
+ws.onmessage = async (event) => {
+    const msg = JSON.parse(event.data);
+    if (msg.type === "answer") {
+        await pc.setRemoteDescription(new RTCSessionDescription(msg));
+    } else if (msg.candidate) {
+        await pc.addIceCandidate(new RTCIceCandidate(msg));
+    }
+};
+
+pc.onicecandidate = (event) => {
+    if (event.candidate) {
+        ws.send(JSON.stringify(event.candidate));
+    }
+};
+
+pc.ontrack = (event) => {
+    document.getElementById("remoteVideo").srcObject = event.streams[0];
+};
+
+// Wait until WebSocket is open before starting session
+ws.onopen = async () => {
+    console.log("WebSocket connected. Starting session.");
+
+    // Send 'connect' message to signal host to begin connection
+    ws.send(JSON.stringify({ type: "connect" }));
+
+    // Start WebRTC offer
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    ws.send(JSON.stringify(offer));
+};
+</script>
